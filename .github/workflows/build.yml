@@ -77,13 +77,11 @@ jobs:
                   versionName "1.0"
               }
           }
-
           dependencies {
               implementation "org.nanohttpd:nanohttpd:2.3.1"
-          }
-          EOF
-
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
+              implementation "androidx.annotation:annotation:1.9.1"
+          }   EOF
+          implementation > app/src/main/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
