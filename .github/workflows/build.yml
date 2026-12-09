@@ -1,0 +1,828 @@
+name: Build Local Xtream Server APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Depoyu al
+        uses: actions/checkout@v4
+
+      - name: Java 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Gradle kur
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Android projesini oluştur
+        shell: bash
+        run: |
+          mkdir -p app/src/main/java/com/local/xtream
+          mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/res/mipmap-hdpi
+          mkdir -p app/src/main/res/values
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "LocalXtreamServer"
+          include(":app")
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id "com.android.application" version "8.5.2" apply false
+          }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id "com.android.application"
+          }
+
+          android {
+              namespace "com.local.xtream"
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId "com.local.xtream"
+                  minSdk 29
+                  targetSdk 35
+                  versionCode 1
+                  versionName "1.0"
+              }
+          }
+
+          dependencies {
+              implementation "org.nanohttpd:nanohttpd:2.3.1"
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+              <application
+                  android:allowBackup="true"
+                  android:label="Local Xtream Server"
+                  android:theme="@style/AppTheme"
+                  android:usesCleartextTraffic="true">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".XtreamService"
+                      android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+                  <item name="android:fontFamily">sans</item>
+                  <item name="android:colorAccent">#1565C0</item>
+                  <item name="android:navigationBarColor">#FFFFFF</item>
+                  <item name="android:statusBarColor">#0D47A1</item>
+              </style>
+          </resources>
+          EOF
+
+          cat > app/src/main/java/com/local/xtream/MainActivity.java <<'EOF'
+          package com.local.xtream;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.*;
+          import android.content.pm.PackageManager;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.OpenableColumns;
+          import android.view.View;
+          import android.widget.*;
+          import java.net.*;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+              private static final int PICK_VIDEOS = 100;
+              private TextView status;
+              private final String username = "local";
+              private final String password = "1234";
+              private final int port = 8080;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+
+                  if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                          != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(
+                          new String[]{Manifest.permission.POST_NOTIFICATIONS}, 200);
+                  }
+
+                  ScrollView scroll = new ScrollView(this);
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(36, 48, 36, 48);
+                  scroll.addView(box);
+
+                  TextView title = new TextView(this);
+                  title.setText("Local Xtream Server");
+                  title.setTextSize(26);
+                  title.setPadding(0, 0, 0, 30);
+                  box.addView(title);
+
+                  status = new TextView(this);
+                  status.setTextSize(17);
+                  status.setTextIsSelectable(true);
+                  status.setPadding(0, 0, 0, 30);
+                  box.addView(status);
+
+                  Button select = button("Video Seç");
+                  Button start = button("Sunucuyu Başlat");
+                  Button stop = button("Sunucuyu Durdur");
+                  Button clear = button("Video Listesini Temizle");
+
+                  box.addView(select);
+                  box.addView(start);
+                  box.addView(stop);
+                  box.addView(clear);
+
+                  TextView help = new TextView(this);
+                  help.setText(
+                      "\nKullanım:\n\n" +
+                      "1. Telefonda mobil hotspot açın.\n" +
+                      "2. Dreamstar Aura cihazını bu hotspota bağlayın.\n" +
+                      "3. Video Seç düğmesiyle videoları ekleyin.\n" +
+                      "4. Sunucuyu başlatın.\n" +
+                      "5. Yukarıda gösterilen bilgileri Xtream Player'a girin.\n\n" +
+                      "En güvenli video biçimi: MP4, H.264 görüntü ve AAC ses."
+                  );
+                  help.setTextSize(16);
+                  box.addView(help);
+
+                  setContentView(scroll);
+
+                  select.setOnClickListener(v -> chooseVideos());
+                  start.setOnClickListener(v -> {
+                      Intent i = new Intent(this, XtreamService.class);
+                      i.setAction("START");
+                      startForegroundService(i);
+                      Toast.makeText(this, "Sunucu başlatılıyor", Toast.LENGTH_SHORT).show();
+                      refresh();
+                  });
+                  stop.setOnClickListener(v -> {
+                      Intent i = new Intent(this, XtreamService.class);
+                      i.setAction("STOP");
+                      startService(i);
+                      Toast.makeText(this, "Sunucu durduruldu", Toast.LENGTH_SHORT).show();
+                      refresh();
+                  });
+                  clear.setOnClickListener(v -> {
+                      getSharedPreferences("videos", MODE_PRIVATE)
+                          .edit().remove("uris").apply();
+                      Toast.makeText(this, "Video listesi temizlendi", Toast.LENGTH_SHORT).show();
+                      refresh();
+                  });
+
+                  refresh();
+              }
+
+              private Button button(String text) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT,
+                      LinearLayout.LayoutParams.WRAP_CONTENT);
+                  p.setMargins(0, 8, 0, 8);
+                  b.setLayoutParams(p);
+                  return b;
+              }
+
+              private void chooseVideos() {
+                  Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                  i.setType("video/*");
+                  i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  startActivityForResult(i, PICK_VIDEOS);
+              }
+
+              @Override
+              protected void onActivityResult(int request, int result, Intent data) {
+                  super.onActivityResult(request, result, data);
+                  if (request != PICK_VIDEOS || result != RESULT_OK || data == null) return;
+
+                  Set<String> saved = new HashSet<>(
+                      getSharedPreferences("videos", MODE_PRIVATE)
+                          .getStringSet("uris", new HashSet<>()));
+
+                  if (data.getClipData() != null) {
+                      for (int n = 0; n < data.getClipData().getItemCount(); n++) {
+                          saveUri(data.getClipData().getItemAt(n).getUri(), saved, data);
+                      }
+                  } else if (data.getData() != null) {
+                      saveUri(data.getData(), saved, data);
+                  }
+
+                  getSharedPreferences("videos", MODE_PRIVATE)
+                      .edit().putStringSet("uris", saved).apply();
+
+                  Toast.makeText(this, saved.size() + " video eklendi",
+                      Toast.LENGTH_SHORT).show();
+                  refresh();
+              }
+
+              private void saveUri(Uri uri, Set<String> saved, Intent data) {
+                  try {
+                      int flags = data.getFlags() &
+                          (Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                           Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                      getContentResolver().takePersistableUriPermission(
+                          uri, flags | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  } catch (Exception ignored) {}
+                  saved.add(uri.toString());
+              }
+
+              private void refresh() {
+                  Set<String> videos = getSharedPreferences("videos", MODE_PRIVATE)
+                      .getStringSet("uris", new HashSet<>());
+
+                  String ip = getLocalIp();
+                  status.setText(
+                      "Sunucu adresi:\nhttp://" + ip + ":" + port + "\n\n" +
+                      "Kullanıcı adı: " + username + "\n" +
+                      "Şifre: " + password + "\n" +
+                      "Eklenen video: " + videos.size() + "\n\n" +
+                      "Xtream Player'a sunucu adresini http:// ile birlikte girin."
+                  );
+              }
+
+              public static String getLocalIp() {
+                  try {
+                      Enumeration<NetworkInterface> interfaces =
+                          NetworkInterface.getNetworkInterfaces();
+
+                      while (interfaces.hasMoreElements()) {
+                          NetworkInterface network = interfaces.nextElement();
+                          if (!network.isUp() || network.isLoopback()) continue;
+
+                          Enumeration<InetAddress> addresses = network.getInetAddresses();
+                          while (addresses.hasMoreElements()) {
+                              InetAddress address = addresses.nextElement();
+                              if (address instanceof Inet4Address &&
+                                  !address.isLoopbackAddress() &&
+                                  address.isSiteLocalAddress()) {
+                                  return address.getHostAddress();
+                              }
+                          }
+                      }
+                  } catch (Exception ignored) {}
+                  return "192.168.43.1";
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/local/xtream/XtreamService.java <<'EOF'
+          package com.local.xtream;
+
+          import android.app.*;
+          import android.content.*;
+          import android.os.IBinder;
+          import androidx.annotation.Nullable;
+
+          public class XtreamService extends Service {
+              private XtreamServer server;
+              private static final String CHANNEL = "xtream_server";
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+
+                  NotificationChannel channel = new NotificationChannel(
+                      CHANNEL,
+                      "Xtream Server",
+                      NotificationManager.IMPORTANCE_LOW
+                  );
+
+                  getSystemService(NotificationManager.class)
+                      .createNotificationChannel(channel);
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  if (intent != null && "STOP".equals(intent.getAction())) {
+                      if (server != null) server.stop();
+                      stopForeground(true);
+                      stopSelf();
+                      return START_NOT_STICKY;
+                  }
+
+                  Notification notification = new Notification.Builder(this, CHANNEL)
+                      .setContentTitle("Local Xtream Server")
+                      .setContentText("Sunucu 8080 portunda çalışıyor")
+                      .setSmallIcon(android.R.drawable.stat_sys_upload)
+                      .setOngoing(true)
+                      .build();
+
+                  startForeground(1, notification);
+
+                  if (server == null) {
+                      try {
+                          server = new XtreamServer(this, 8080);
+                          server.start();
+                      } catch (Exception e) {
+                          stopSelf();
+                      }
+                  }
+                  return START_STICKY;
+              }
+
+              @Override
+              public void onDestroy() {
+                  if (server != null) server.stop();
+                  server = null;
+                  super.onDestroy();
+              }
+
+              @Nullable
+              @Override
+              public IBinder onBind(Intent intent) {
+                  return null;
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/local/xtream/XtreamServer.java <<'EOF'
+          package com.local.xtream;
+
+          import android.content.*;
+          import android.database.Cursor;
+          import android.net.Uri;
+          import android.provider.OpenableColumns;
+          import android.webkit.MimeTypeMap;
+          import fi.iki.elonen.NanoHTTPD;
+          import java.io.*;
+          import java.util.*;
+
+          public class XtreamServer extends NanoHTTPD {
+              private final Context context;
+              private final String username = "local";
+              private final String password = "1234";
+
+              public XtreamServer(Context context, int port) {
+                  super(port);
+                  this.context = context.getApplicationContext();
+              }
+
+              private static class Video {
+                  int id;
+                  Uri uri;
+                  String name;
+                  String extension;
+                  String mime;
+                  long size;
+              }
+
+              private List<Video> videos() {
+                  Set<String> stored = context
+                      .getSharedPreferences("videos", Context.MODE_PRIVATE)
+                      .getStringSet("uris", new HashSet<>());
+
+                  List<String> sorted = new ArrayList<>(stored);
+                  Collections.sort(sorted);
+
+                  List<Video> result = new ArrayList<>();
+                  int id = 1;
+
+                  for (String value : sorted) {
+                      try {
+                          Uri uri = Uri.parse(value);
+                          Video video = new Video();
+                          video.id = id++;
+                          video.uri = uri;
+                          video.name = "Video " + video.id;
+                          video.size = -1;
+
+                          Cursor cursor = context.getContentResolver().query(
+                              uri, null, null, null, null);
+
+                          if (cursor != null) {
+                              if (cursor.moveToFirst()) {
+                                  int nameColumn =
+                                      cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                                  int sizeColumn =
+                                      cursor.getColumnIndex(OpenableColumns.SIZE);
+
+                                  if (nameColumn >= 0)
+                                      video.name = cursor.getString(nameColumn);
+                                  if (sizeColumn >= 0 && !cursor.isNull(sizeColumn))
+                                      video.size = cursor.getLong(sizeColumn);
+                              }
+                              cursor.close();
+                          }
+
+                          int dot = video.name.lastIndexOf('.');
+                          video.extension = dot >= 0
+                              ? video.name.substring(dot + 1).toLowerCase()
+                              : "mp4";
+
+                          video.mime = context.getContentResolver().getType(uri);
+                          if (video.mime == null) {
+                              video.mime = MimeTypeMap.getSingleton()
+                                  .getMimeTypeFromExtension(video.extension);
+                          }
+                          if (video.mime == null) video.mime = "video/mp4";
+
+                          result.add(video);
+                      } catch (Exception ignored) {}
+                  }
+                  return result;
+              }
+
+              @Override
+              public Response serve(IHTTPSession session) {
+                  try {
+                      String path = session.getUri();
+
+                      if ("/".equals(path)) {
+                          return text(
+                              "Local Xtream Server çalışıyor.\n" +
+                              "Kullanıcı: local\nŞifre: 1234");
+                      }
+
+                      if (path.endsWith("/player_api.php") ||
+                          "/player_api.php".equals(path)) {
+                          return playerApi(session);
+                      }
+
+                      if (path.startsWith("/movie/")) {
+                          return streamMovie(session, path);
+                      }
+
+                      if (path.endsWith("/get.php") || "/get.php".equals(path)) {
+                          return m3u();
+                      }
+
+                      return newFixedLengthResponse(
+                          Response.Status.NOT_FOUND,
+                          "text/plain; charset=utf-8",
+                          "Bulunamadı");
+                  } catch (Exception e) {
+                      return newFixedLengthResponse(
+                          Response.Status.INTERNAL_ERROR,
+                          "text/plain; charset=utf-8",
+                          "Sunucu hatası: " + e.getMessage());
+                  }
+              }
+
+              private Response playerApi(IHTTPSession session) {
+                  Map<String, String> p = session.getParms();
+
+                  if (!username.equals(p.get("username")) ||
+                      !password.equals(p.get("password"))) {
+                      return json("{\"user_info\":{\"auth\":0}}");
+                  }
+
+                  String action = p.get("action");
+
+                  if (action == null || action.isEmpty()) {
+                      long now = System.currentTimeMillis() / 1000;
+                      return json(
+                          "{\"user_info\":{" +
+                          "\"username\":\"local\"," +
+                          "\"password\":\"1234\"," +
+                          "\"message\":\"Local server\"," +
+                          "\"auth\":1," +
+                          "\"status\":\"Active\"," +
+                          "\"exp_date\":null," +
+                          "\"is_trial\":\"0\"," +
+                          "\"active_cons\":\"0\"," +
+                          "\"created_at\":\"" + now + "\"," +
+                          "\"max_connections\":\"5\"," +
+                          "\"allowed_output_formats\":[\"m3u8\",\"ts\",\"rtmp\"]}," +
+                          "\"server_info\":{" +
+                          "\"url\":\"" + esc(MainActivity.getLocalIp()) + "\"," +
+                          "\"port\":\"8080\"," +
+                          "\"https_port\":\"\"," +
+                          "\"server_protocol\":\"http\"," +
+                          "\"timezone\":\"Europe/Istanbul\"," +
+                          "\"timestamp_now\":" + now + "," +
+                          "\"time_now\":\"Local\"}}"
+                      );
+                  }
+
+                  if ("get_vod_categories".equals(action)) {
+                      return json(
+                          "[{\"category_id\":\"1\"," +
+                          "\"category_name\":\"Telefondaki Videolar\"," +
+                          "\"parent_id\":0}]"
+                      );
+                  }
+
+                  if ("get_vod_streams".equals(action)) {
+                      StringBuilder out = new StringBuilder("[");
+                      List<Video> list = videos();
+
+                      for (int i = 0; i < list.size(); i++) {
+                          Video v = list.get(i);
+                          if (i > 0) out.append(",");
+
+                          out.append("{")
+                              .append("\"num\":").append(v.id).append(",")
+                              .append("\"name\":\"").append(esc(v.name)).append("\",")
+                              .append("\"stream_type\":\"movie\",")
+                              .append("\"stream_id\":").append(v.id).append(",")
+                              .append("\"stream_icon\":\"\",")
+                              .append("\"rating\":\"\",")
+                              .append("\"rating_5based\":0,")
+                              .append("\"added\":\"0\",")
+                              .append("\"category_id\":\"1\",")
+                              .append("\"container_extension\":\"")
+                              .append(esc(v.extension)).append("\",")
+                              .append("\"custom_sid\":\"\",")
+                              .append("\"direct_source\":\"\"")
+                              .append("}");
+                      }
+                      out.append("]");
+                      return json(out.toString());
+                  }
+
+                  if ("get_vod_info".equals(action)) {
+                      int id = parseInt(p.get("vod_id"));
+                      Video found = findVideo(id);
+
+                      if (found == null) return json("{}");
+
+                      return json(
+                          "{\"info\":{" +
+                          "\"name\":\"" + esc(found.name) + "\"," +
+                          "\"movie_image\":\"\"," +
+                          "\"genre\":\"Yerel Video\"," +
+                          "\"plot\":\"Telefondan oynatılan yerel video\"," +
+                          "\"rating\":\"\"," +
+                          "\"duration\":\"\"}," +
+                          "\"movie_data\":{" +
+                          "\"stream_id\":" + found.id + "," +
+                          "\"name\":\"" + esc(found.name) + "\"," +
+                          "\"added\":\"0\"," +
+                          "\"category_id\":\"1\"," +
+                          "\"container_extension\":\"" +
+                          esc(found.extension) + "\"," +
+                          "\"custom_sid\":\"\"," +
+                          "\"direct_source\":\"\"}}"
+                      );
+                  }
+
+                  if ("get_live_categories".equals(action) ||
+                      "get_live_streams".equals(action) ||
+                      "get_series_categories".equals(action) ||
+                      "get_series".equals(action)) {
+                      return json("[]");
+                  }
+
+                  return json("[]");
+              }
+
+              private Response m3u() {
+                  String ip = MainActivity.getLocalIp();
+                  StringBuilder m3u = new StringBuilder("#EXTM3U\n");
+
+                  for (Video v : videos()) {
+                      m3u.append("#EXTINF:-1 group-title=\"Telefondaki Videolar\",")
+                          .append(v.name).append("\n")
+                          .append("http://").append(ip).append(":8080/movie/")
+                          .append(username).append("/").append(password).append("/")
+                          .append(v.id).append(".").append(v.extension).append("\n");
+                  }
+
+                  return newFixedLengthResponse(
+                      Response.Status.OK,
+                      "application/x-mpegURL",
+                      m3u.toString());
+              }
+
+              private Response streamMovie(IHTTPSession session, String path)
+                  throws IOException {
+
+                  String[] parts = path.split("/");
+                  if (parts.length < 5 ||
+                      !username.equals(parts[2]) ||
+                      !password.equals(parts[3])) {
+                      return newFixedLengthResponse(
+                          Response.Status.UNAUTHORIZED,
+                          "text/plain",
+                          "Yetkisiz");
+                  }
+
+                  String idPart = parts[4];
+                  int dot = idPart.indexOf('.');
+                  if (dot >= 0) idPart = idPart.substring(0, dot);
+
+                  Video video = findVideo(parseInt(idPart));
+                  if (video == null) {
+                      return newFixedLengthResponse(
+                          Response.Status.NOT_FOUND,
+                          "text/plain",
+                          "Video bulunamadı");
+                  }
+
+                  long total = video.size;
+                  if (total < 0) {
+                      try (android.content.res.AssetFileDescriptor afd =
+                               context.getContentResolver()
+                                   .openAssetFileDescriptor(video.uri, "r")) {
+                          if (afd != null) total = afd.getLength();
+                      }
+                  }
+
+                  String range = session.getHeaders().get("range");
+                  long start = 0;
+                  long end = total > 0 ? total - 1 : -1;
+                  boolean partial = false;
+
+                  if (range != null && range.startsWith("bytes=")) {
+                      partial = true;
+                      String value = range.substring(6);
+                      String[] limits = value.split("-", 2);
+
+                      try {
+                          if (!limits[0].isEmpty())
+                              start = Long.parseLong(limits[0]);
+                          if (limits.length > 1 && !limits[1].isEmpty())
+                              end = Long.parseLong(limits[1]);
+                      } catch (Exception ignored) {}
+                  }
+
+                  if (total > 0) {
+                      if (start >= total) {
+                          Response bad = newFixedLengthResponse(
+                              Response.Status.RANGE_NOT_SATISFIABLE,
+                              "text/plain",
+                              "");
+                          bad.addHeader("Content-Range", "bytes */" + total);
+                          return bad;
+                      }
+                      if (end < start || end >= total) end = total - 1;
+                  }
+
+                  InputStream input = context.getContentResolver()
+                      .openInputStream(video.uri);
+
+                  if (input == null) {
+                      return newFixedLengthResponse(
+                          Response.Status.INTERNAL_ERROR,
+                          "text/plain",
+                          "Video açılamadı");
+                  }
+
+                  skipFully(input, start);
+                  long length = total > 0 ? end - start + 1 : -1;
+
+                  Response response;
+                  if (partial && length >= 0) {
+                      response = newFixedLengthResponse(
+                          Response.Status.PARTIAL_CONTENT,
+                          video.mime,
+                          input,
+                          length);
+                      response.addHeader(
+                          "Content-Range",
+                          "bytes " + start + "-" + end + "/" + total);
+                  } else if (length >= 0) {
+                      response = newFixedLengthResponse(
+                          Response.Status.OK,
+                          video.mime,
+                          input,
+                          length);
+                  } else {
+                      response = newChunkedResponse(
+                          Response.Status.OK,
+                          video.mime,
+                          input);
+                  }
+
+                  response.addHeader("Accept-Ranges", "bytes");
+                  response.addHeader(
+                      "Content-Disposition",
+                      "inline; filename=\"" + escHeader(video.name) + "\"");
+                  response.addHeader("Connection", "keep-alive");
+                  return response;
+              }
+
+              private Video findVideo(int id) {
+                  for (Video video : videos()) {
+                      if (video.id == id) return video;
+                  }
+                  return null;
+              }
+
+              private void skipFully(InputStream input, long amount)
+                  throws IOException {
+                  long remaining = amount;
+
+                  while (remaining > 0) {
+                      long skipped = input.skip(remaining);
+                      if (skipped > 0) {
+                          remaining -= skipped;
+                      } else {
+                          if (input.read() == -1) break;
+                          remaining--;
+                      }
+                  }
+              }
+
+              private int parseInt(String value) {
+                  try {
+                      return Integer.parseInt(value);
+                  } catch (Exception e) {
+                      return -1;
+                  }
+              }
+
+              private Response json(String body) {
+                  Response response = newFixedLengthResponse(
+                      Response.Status.OK,
+                      "application/json; charset=utf-8",
+                      body);
+                  response.addHeader("Access-Control-Allow-Origin", "*");
+                  return response;
+              }
+
+              private Response text(String body) {
+                  return newFixedLengthResponse(
+                      Response.Status.OK,
+                      "text/plain; charset=utf-8",
+                      body);
+              }
+
+              private String esc(String text) {
+                  if (text == null) return "";
+                  return text
+                      .replace("\\", "\\\\")
+                      .replace("\"", "\\\"")
+                      .replace("\n", "\\n")
+                      .replace("\r", "\\r");
+              }
+
+              private String escHeader(String text) {
+                  if (text == null) return "video";
+                  return text.replace("\"", "").replace("\r", "").replace("\n", "");
+              }
+          }
+          EOF
+
+      - name: APK derle
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: APK adını düzenle
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Local-Xtream-Server.apk
+
+      - name: APK dosyasını yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Local-Xtream-Server-APK
+          path: Local-Xtream-Server.apk
+          retention-days: 30
